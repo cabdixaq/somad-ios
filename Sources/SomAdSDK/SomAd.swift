@@ -2,10 +2,14 @@ import Foundation
 
 /// SomAd Network SDK for iOS.
 ///
-/// The app talks to the partner's own backend proxy (see `@somad/sdk/server`), which holds the API
-/// secret and signs requests to SomAd. Never put a SomAd API secret in an app.
+/// Two ways to connect:
+/// - App key (simplest, from SomAd → Connect → Add app): no secret; SomAd accepts it only together with
+///   this app's bundle ID, which the SDK sends for you.
+///       SomAd.configure(.init(appKey: "pk_app_…", language: "so"))
+/// - Your own backend proxy (most secure, see `@somad/sdk/server`): it holds the API secret and signs
+///   requests to SomAd. Never put a SomAd API secret in an app.
+///       SomAd.configure(.init(proxyURL: URL(string: "https://api.yourapp.so/somad")!, language: "so"))
 ///
-///     SomAd.configure(.init(proxyURL: URL(string: "https://api.yourapp.so/somad")!, language: "so"))
 ///     bannerView.load(placementId: "PLACEMENT_ID")
 public enum SomAd {
     public struct Config {
@@ -15,12 +19,24 @@ public enum SomAd {
         /// Coarse region code (e.g. "banaadir") if your app knows it. Never a precise location.
         public var region: String?
         public var timeout: TimeInterval
+        /// App key from SomAd → Connect (pk_app_…). No secret: SomAd checks it against this app's bundle ID.
+        public var appKey: String?
 
         public init(proxyURL: URL, language: String? = nil, region: String? = nil, timeout: TimeInterval = 2) {
             self.proxyURL = proxyURL
             self.language = language
             self.region = region
             self.timeout = timeout
+            self.appKey = nil
+        }
+
+        /// Connect with an app key: requests go straight to SomAd's public API (`<apiURL>/v1/app`).
+        public init(appKey: String, language: String? = nil, region: String? = nil, timeout: TimeInterval = 2, apiURL: URL = URL(string: "https://api.somad.so")!) {
+            self.proxyURL = apiURL.appendingPathComponent("v1/app")
+            self.language = language
+            self.region = region
+            self.timeout = timeout
+            self.appKey = appKey
         }
     }
 
@@ -83,6 +99,10 @@ public enum SomAd {
         var request = URLRequest(url: config.proxyURL.appendingPathComponent(path), timeoutInterval: config.timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
+        if let appKey = config.appKey {
+            request.setValue(appKey, forHTTPHeaderField: "X-SomAd-App-Key")
+            request.setValue(Bundle.main.bundleIdentifier ?? "", forHTTPHeaderField: "X-SomAd-App-Id")
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: request)
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
