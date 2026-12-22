@@ -1,22 +1,32 @@
 #if canImport(UIKit)
+import AVFoundation
 import UIKit
 
-/// Full-screen image ad with an "Ad" badge and a Skip button that unlocks after `skipAfterSeconds`
-/// ("Ka gudub 5s" … then "Ka gudub · Skip ›"). The impression counts once the ad has been on screen
-/// for 1 second while the app is active; a tap on the image opens the click URL (SomAd records the
-/// click and redirects to the advertiser).
+/// Full-screen ad (image or video) with an "Ad" badge and a Skip button that unlocks after
+/// `skipAfterSeconds` ("Ka gudub 5s" … then "Ka gudub · Skip ›"). The impression counts once the ad
+/// has been on screen for 1 second while the app is active (video: 2 seconds while playing, then its
+/// quartiles and completion). A tap on the ad opens the click URL (SomAd records the click and
+/// redirects to the advertiser). A video that can't play closes at once, with nothing counted.
 final class SomAdPopupViewController: UIViewController {
+    enum Media {
+        case image(UIImage)
+        case video(URL)
+    }
+
     private let ad: SomAd.Ad
-    private let image: UIImage
+    private let media: Media
     private let skipAfterSeconds: Int
     private let skip = UIButton(type: .system)
     private var opened: Date?
     private var timer: Timer?
     private var counted = false
+    private var player: AVPlayer?
+    private var reported = Set<String>()
+    private var finished = false
 
-    init(ad: SomAd.Ad, image: UIImage, skipAfterSeconds: Int) {
+    init(ad: SomAd.Ad, media: Media, skipAfterSeconds: Int) {
         self.ad = ad
-        self.image = image
+        self.media = media
         self.skipAfterSeconds = min(max(skipAfterSeconds, 0), 30)
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .overFullScreen
@@ -32,14 +42,29 @@ final class SomAdPopupViewController: UIViewController {
         view.backgroundColor = UIColor.black.withAlphaComponent(0.92)
         isModalInPresentation = true
 
-        let imageView = UIImageView(image: image)
-        imageView.contentMode = .scaleAspectFit
-        imageView.isUserInteractionEnabled = true
-        imageView.accessibilityLabel = "Advertisement"
-        imageView.accessibilityTraits = .link
-        imageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(imageView)
+        let mediaView: UIView
+        switch media {
+        case .image(let image):
+            let imageView = UIImageView(image: image)
+            imageView.contentMode = .scaleAspectFit
+            mediaView = imageView
+        case .video(let url):
+            let item = AVPlayerItem(url: url)
+            let player = AVPlayer(playerItem: item)
+            player.actionAtItemEnd = .pause
+            let playerView = PlayerView()
+            playerView.playerLayer.player = player
+            playerView.playerLayer.videoGravity = .resizeAspect
+            self.player = player
+            NotificationCenter.default.addObserver(self, selector: #selector(videoEnded), name: .AVPlayerItemDidPlayToEndTime, object: item)
+            mediaView = playerView
+        }
+        mediaView.isUserInteractionEnabled = true
+        mediaView.accessibilityLabel = "Advertisement"
+        mediaView.accessibilityTraits = .link
+        mediaView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        mediaView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(mediaView)
 
         let badge = PaddedLabel()
         badge.text = ad.sandbox ? "Test ad" : "Ad"
@@ -64,10 +89,10 @@ final class SomAdPopupViewController: UIViewController {
 
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            imageView.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
-            imageView.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
-            imageView.topAnchor.constraint(equalTo: skip.bottomAnchor, constant: 12),
-            imageView.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
+            mediaView.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
+            mediaView.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            mediaView.topAnchor.constraint(equalTo: skip.bottomAnchor, constant: 12),
+            mediaView.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
             badge.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
             badge.centerYAnchor.constraint(equalTo: skip.centerYAnchor),
             skip.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
@@ -80,6 +105,7 @@ final class SomAdPopupViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if opened == nil { opened = Date() }
+        player?.play()
         timer?.invalidate()
         timer = Timer.scheduledTimer(timeInterval: 0.25, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
     }
@@ -88,16 +114,43 @@ final class SomAdPopupViewController: UIViewController {
         super.viewWillDisappear(animated)
         timer?.invalidate()
         timer = nil
+        player?.pause()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     private var elapsed: TimeInterval { opened.map { Date().timeIntervalSince($0) } ?? 0 }
 
     @objc private func tick() {
-        if !counted, elapsed >= 1, UIApplication.shared.applicationState == .active, view.window != nil {
+        if let player, let item = player.currentItem {
+            if item.status == .failed, !counted {
+                finish() // could not play: close now, nothing counted
+                return
+            }
+            let playing = player.timeControlStatus == .playing
+            if !counted, playing, elapsed >= 2, UIApplication.shared.applicationState == .active, view.window != nil {
+                counted = true
+                SomAd.report(ad, type: "impression")
+            }
+            if counted, item.duration.isNumeric {
+                for type in VideoQuartiles.reached(time: player.currentTime().seconds, duration: item.duration.seconds, reported: reported) {
+                    reported.insert(type)
+                    SomAd.report(ad, type: type)
+                }
+            }
+        } else if !counted, elapsed >= 1, UIApplication.shared.applicationState == .active, view.window != nil {
             counted = true
             SomAd.report(ad, type: "impression")
         }
         updateSkip()
+    }
+
+    @objc private func videoEnded() {
+        guard counted, !reported.contains("video_complete") else { return }
+        reported.insert("video_complete")
+        SomAd.report(ad, type: "video_complete")
     }
 
     private func updateSkip() {
@@ -117,9 +170,21 @@ final class SomAdPopupViewController: UIViewController {
 
     @objc private func close() {
         guard elapsed >= Double(skipAfterSeconds) else { return }
+        finish()
+    }
+
+    private func finish() {
+        guard !finished else { return }
+        finished = true
         timer?.invalidate()
+        player?.pause()
         dismiss(animated: true)
     }
+}
+
+private final class PlayerView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 }
 
 private final class PaddedLabel: UILabel {

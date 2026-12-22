@@ -56,4 +56,14 @@ final class SomAdSDKTests: XCTestCase {
         XCTAssertNotNil(starter)
         XCTAssertTrue((starter as? NSObject.Type)?.responds(to: NSSelectorFromString("startFromInfoPlist")) == true)
     }
+
+    func testVideoQuartiles() {
+        var reported = Set<String>()
+        XCTAssertEqual(VideoQuartiles.reached(time: 1, duration: 0, reported: reported), [])
+        XCTAssertEqual(VideoQuartiles.reached(time: 5.1, duration: 10, reported: reported), ["video_q25", "video_q50"])
+        reported.formUnion(["video_q25", "video_q50"])
+        XCTAssertEqual(VideoQuartiles.reached(time: 6, duration: 10, reported: reported), [])
+        XCTAssertEqual(VideoQuartiles.reached(time: 10, duration: 10, reported: reported), ["video_q75"])
+        XCTAssertEqual(VideoQuartiles.reached(time: .nan, duration: 10, reported: []), [])
+    }
 }

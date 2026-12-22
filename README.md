@@ -66,4 +66,4 @@ The SDK sends a random install ID (reset when the app is reinstalled), the bundl
 and the ad events. It never reads the advertising identifier (no tracking prompt), contacts, location,
 phone number or account data.
 
-Image ads only for now: a video ad counts as no ad.
+Image and video ads. A video counts as viewed after 2 seconds of playing, and reports its quartiles and completion. It plays with your app's audio settings.

@@ -80,18 +80,29 @@ final class AppOpenAds {
         }
         guard let host else { pending = false; return }
 
-        guard let ad = await SomAd.loadAd(placementId: spot), ad.creative.type == "image",
-              let download = try? await URLSession.shared.data(from: ad.creative.url),
-              let image = UIImage(data: download.0),
+        guard let ad = await SomAd.loadAd(placementId: spot), let media = await Self.media(for: ad),
               host.viewIfLoaded?.window != nil, host.presentedViewController == nil,
               UIApplication.shared.applicationState == .active else {
-            pending = false // no fill (or a video, which this pop-up does not play): wait for the next open
+            pending = false // no fill: wait for the next open
             return
         }
         pending = false
-        let popup = SomAdPopupViewController(ad: ad, image: image, skipAfterSeconds: config.skipAfterSeconds)
+        let popup = SomAdPopupViewController(ad: ad, media: media, skipAfterSeconds: config.skipAfterSeconds)
         host.present(popup, animated: true)
         cap.record()
+    }
+
+    /// Images are downloaded first (the pop-up opens only once they're ready); videos stream.
+    private static func media(for ad: SomAd.Ad) async -> SomAdPopupViewController.Media? {
+        switch ad.creative.type {
+        case "video":
+            return .video(ad.creative.url)
+        case "image":
+            guard let download = try? await URLSession.shared.data(from: ad.creative.url), let image = UIImage(data: download.0) else { return nil }
+            return .image(image)
+        default:
+            return nil
+        }
     }
 
     /// The view controller on top of the key window, looking through navigation and tab controllers.
