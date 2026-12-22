@@ -45,19 +45,30 @@ public final class SomAdBannerView: UIView {
         imageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
     }
 
-    /// Load and show an ad for `placementId`. The view stays hidden on no fill.
+    /// Load and show an ad. Without `placementId` it uses the app's banner spot and follows the ad
+    /// settings in the SomAd dashboard (no banner when the format is "app_open" or ads are off).
+    /// The view stays hidden on no fill.
     @MainActor
-    public func load(placementId: String) async -> Bool {
-        guard let ad = await SomAd.loadAd(placementId: placementId), ad.creative.type == "image",
+    @discardableResult
+    public func load(placementId: String? = nil) async -> Bool {
+        var spot = placementId
+        if spot == nil {
+            let config = await SomAd.remoteConfig()
+            guard config.showsBanners else { return false }
+            spot = config.bannerSpotId
+        }
+        guard let spot, let ad = await SomAd.loadAd(placementId: spot), ad.creative.type == "image",
               let download = try? await URLSession.shared.data(from: ad.creative.url),
               let image = UIImage(data: download.0) else { return false }
         self.ad = ad
+        badge.text = ad.sandbox ? " Test ad " : " Ad "
+        badge.sizeToFit()
         counted = false
         visibleSince = nil
         imageView.image = image
         isHidden = false
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.checkViewability() }
+        timer = Timer.scheduledTimer(timeInterval: 0.2, target: self, selector: #selector(checkViewability), userInfo: nil, repeats: true)
         return true
     }
 
@@ -71,7 +82,7 @@ public final class SomAdBannerView: UIView {
         return (visible.width * visible.height) / (bounds.width * bounds.height)
     }
 
-    private func checkViewability() {
+    @objc private func checkViewability() {
         guard let ad, !counted else { return }
         let now = CACurrentMediaTime()
         if visibleRatio() >= 0.5 {
