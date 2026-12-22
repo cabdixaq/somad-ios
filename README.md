@@ -14,7 +14,7 @@ Swift Package Manager, iOS 15 or newer, UIKit or SwiftUI.
    https://github.com/cabdixaq/somad-ios
    ```
 
-   choose "Up to Next Major Version" from `1.0.0`, and add **SomAdSDK** to your app target.
+   choose "Up to Next Major Version" from `1.1.0`, and add **SomAdSDK** to your app target.
 
 2. **Add your app key.** In Xcode → your target → Info → Custom iOS Target Properties, add a row:
 

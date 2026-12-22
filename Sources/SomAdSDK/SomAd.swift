@@ -20,7 +20,7 @@ import Foundation
 ///   SomAd. Never put a SomAd API secret (sk_…) in an app.
 ///       SomAd.configure(.init(proxyURL: URL(string: "https://api.yourapp.so/somad")!, language: "so"))
 public enum SomAd {
-    public static let sdkVersion = "1.0.0"
+    public static let sdkVersion = "1.1.0"
 
     public struct Config {
         /// Your backend proxy base URL; the SDK POSTs to `<proxyURL>/serve` and `<proxyURL>/events`.
